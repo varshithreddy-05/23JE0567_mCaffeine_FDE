@@ -2,7 +2,7 @@
 
 **Admission number:** 23JE0567 · **Name:** Mavillapally Sai Varshith Reddy
 
-**Live:** `<LIVE_URL>` · health: `<LIVE_URL>/health` · API docs: `<LIVE_URL>/api/docs`
+**Live:** https://po-desk-0dol.onrender.com · health: [/health](https://po-desk-0dol.onrender.com/health) · API docs: [/api/docs](https://po-desk-0dol.onrender.com/api/docs)
 
 | Login | Role | Password |
 |---|---|---|

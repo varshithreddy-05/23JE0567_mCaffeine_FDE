@@ -18,7 +18,7 @@ Every error the app shows is specific. Ask her to read it out, or send a screens
 ## 2. Open `/health` (30 s)
 
 ```
-curl -s https://<app>/health?deep=1
+curl -s "https://po-desk-0dol.onrender.com/health?deep=1"
 ```
 
 - `200 {"status":"ok","database":"ok","db_latency_ms":4,"version":"9f1c2ab…"}`: the app and the database are fine, so the problem is in the request (step 3).
