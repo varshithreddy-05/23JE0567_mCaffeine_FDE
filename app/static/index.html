@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PO Desk · PEP Brands</title>
+  <link rel="stylesheet" href="/static/styles.css?v=__ASSET_V__">
+  <script defer src="/static/app.js?v=__ASSET_V__"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body x-data="poDesk()" x-init="init()" x-cloak>
+
+<!-- ============================== LOGIN ============================== -->
+<main class="login" x-show="view === 'login'">
+  <form class="card login-card" @submit.prevent="doLogin()">
+    <div class="brand"><span class="logo">PO</span><div><b>PO Desk</b><small>PEP Brands · Operations &amp; Finance</small></div></div>
+    <label>Username <input x-model="login.username" autocomplete="username" required autofocus></label>
+    <label>Password <input type="password" x-model="login.password" autocomplete="current-password" required></label>
+    <p class="err-text" x-show="login.error" x-text="login.error"></p>
+    <button class="btn primary wide" :disabled="login.busy" x-text="login.busy ? 'Signing in…' : 'Sign in'"></button>
+    <p class="muted small">Review accounts: <code>creator1</code> <code>creator2</code> <code>approver1</code> <code>lead1</code> (passwords in the README).</p>
+  </form>
+</main>
+
+<!-- ============================== SHELL ============================== -->
+<div class="shell" x-show="user && view !== 'login'">
+  <header class="topbar">
+    <a class="brand" href="#/pos"><span class="logo">PO</span><b>PO Desk</b></a>
+    <nav>
+      <a href="#/pos?view=mine" x-show="user?.roles.includes('creator')" :class="{on: view==='list' && list.view==='mine'}">My POs</a>
+      <a href="#/pos?view=queue" x-show="user?.roles.includes('approver')" :class="{on: view==='list' && list.view==='queue'}">
+        Awaiting my decision <span class="pill" x-show="stats.awaiting_my_decision" x-text="stats.awaiting_my_decision"></span></a>
+      <a href="#/pos?view=all" x-show="user?.roles.includes('approver')" :class="{on: view==='list' && list.view==='all'}">All POs</a>
+      <a href="#/new" class="btn primary small" x-show="user?.roles.includes('creator')">+ New PO</a>
+    </nav>
+    <div class="me">
+      <span><b x-text="user?.full_name"></b><small x-text="user?.roles.join(' + ')"></small></span>
+      <button class="btn ghost small" @click="doLogout()">Log out</button>
+    </div>
+  </header>
+
+  <!-- ============================ LIST ============================== -->
+  <main class="page" x-show="view === 'list'">
+    <div class="page-head">
+      <h1 x-text="{mine: 'My purchase orders', queue: 'Awaiting my decision', all: 'All purchase orders'}[list.view]"></h1>
+      <div class="chips" x-show="list.view !== 'queue'">
+        <template x-for="s in ['', 'DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED']" :key="s">
+          <button class="chip" :class="{on: list.status === s}" @click="list.status = s; loadList()">
+            <span x-text="s ? cap(s) : 'All'"></span><span class="count" x-show="s" x-text="list.counts[s] ?? 0"></span>
+          </button>
+        </template>
+      </div>
+    </div>
+    <p class="muted" x-show="list.view === 'queue'">Oldest first. You can't decide POs you created - they go to another approver.</p>
+    <div class="card table-card">
+      <table class="list">
+        <thead><tr><th>PO number</th><th>Vendor</th><th>PO date</th><th class="num">Total</th><th>Status</th><th>Created by</th><th>Updated</th></tr></thead>
+        <tbody>
+          <template x-for="p in list.items" :key="p.id">
+            <tr @click="go('#/po/' + p.id)" class="clickable">
+              <td><b x-text="p.po_number || '(no number yet)'"></b>
+                <span class="tag" x-show="p.extraction_method === 'ocr'">OCR</span>
+                <span class="tag warn" x-show="p.extraction_method === 'manual'">manual</span></td>
+              <td x-text="p.vendor_name || '—'"></td>
+              <td x-text="p.po_date_display || '—'"></td>
+              <td class="num" x-text="inr(p.document_total)"></td>
+              <td><span class="status" :class="p.status" x-text="cap(p.status)"></span></td>
+              <td x-text="p.is_mine ? 'You' : p.created_by.full_name"></td>
+              <td class="muted" x-text="when(p.updated_at)"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+      <div class="empty" x-show="!list.loading && list.items.length === 0">
+        <p x-text="list.view === 'queue' ? 'Nothing is waiting for your decision.' : 'No purchase orders here yet.'"></p>
+        <a href="#/new" class="btn primary" x-show="user?.roles.includes('creator') && list.view !== 'queue'">Upload a PO</a>
+      </div>
+    </div>
+  </main>
+
+  <!-- ============================ UPLOAD ============================ -->
+  <main class="page narrow" x-show="view === 'new'">
+    <h1>New purchase order</h1>
+    <p class="muted">Upload the PO PDF from the email. We read it, fill in the form, and check the numbers - you review and submit.</p>
+    <label class="dropzone" :class="{drag: upload.drag, busy: upload.busy}"
+           @dragover.prevent="upload.drag = true" @dragleave.prevent="upload.drag = false"
+           @drop.prevent="upload.drag = false; pickFile($event.dataTransfer.files[0])">
+      <input type="file" accept="application/pdf,.pdf" @change="pickFile($event.target.files[0]); $event.target.value = ''" :disabled="upload.busy">
+      <template x-if="!upload.busy">
+        <div><b>Drop the PO PDF here</b> or click to choose<br><small class="muted">PDF only, up to 5 MB</small></div>
+      </template>
+      <template x-if="upload.busy">
+        <div><span class="spinner"></span><b>Reading <span x-text="upload.name"></span>…</b><br><small class="muted">Scanned PDFs take a few seconds longer.</small></div>
+      </template>
+    </label>
+    <div class="banner error" x-show="upload.error">
+      <p x-text="upload.error"></p>
+      <template x-if="upload.dup">
+        <div class="row">
+          <a class="btn" :href="'#/po/' + upload.dup.existing_po_id">Open <span x-text="upload.dup.po_number"></span></a>
+          <button class="btn primary" x-show="upload.dup.can_attach" @click="attachToExisting()">Attach this file to it instead</button>
+        </div>
+      </template>
+    </div>
+    <p class="muted small">No PDF? <a href="#" @click.prevent="createManual()">Enter a PO by hand</a>.</p>
+  </main>
+
+  <!-- ============================ DETAIL ============================ -->
+  <main class="page detail" x-show="view === 'po' && po">
+    <template x-if="po">
+    <div>
+      <div class="page-head">
+        <div>
+          <a href="#" @click.prevent="history.back()" class="muted small">← Back</a>
+          <h1><span x-text="po.po_number || 'New PO'"></span>
+            <span class="status" :class="po.status" x-text="cap(po.status)"></span>
+            <span class="tag" x-text="methodLabel(po.extraction_method)"></span></h1>
+          <p class="muted small">Created by <b x-text="po.is_mine ? 'you' : po.created_by.full_name"></b> · <span x-text="when(po.created_at)"></span>
+            <template x-if="po.decided_by"><span> · <span x-text="cap(po.status)"></span> by <b x-text="po.decided_by.full_name"></b> <span x-text="when(po.decided_at)"></span></span></template></p>
+        </div>
+      </div>
+
+      <!-- banners -->
+      <div class="banner error" x-show="po.status === 'REJECTED'">
+        <b>Rejected by <span x-text="po.decided_by?.full_name"></span>:</b> <span x-text="po.rejection_reason"></span>
+        <span x-show="po.permissions.can_edit"> - fix the PO below and submit it again.</span>
+      </div>
+      <template x-if="po.document?.extraction && (po.permissions.can_edit || po.extraction_method !== 'text_layer')">
+        <div class="banner" :class="po.document.extraction.readable ? (po.extraction_method === 'ocr' ? 'warn' : 'info') : 'warn'">
+          <span x-text="po.document.extraction.message"></span>
+          <template x-if="po.document.extraction.amount_in_words">
+            <span class="small"> Amount in words on the PDF: <i x-text="po.document.extraction.amount_in_words.text"></i>.</span>
+          </template>
+        </div>
+      </template>
+      <template x-if="!po.permissions.can_edit && po.changes_vs_pdf.length">
+        <div class="banner warn">
+          <b>Changed by the creator - differs from the PDF:</b>
+          <ul class="changes"><template x-for="c in po.changes_vs_pdf" :key="c.field">
+            <li><span x-text="c.label"></span>: PDF says <b x-text="fmtChange(c.field, c.from)"></b> → submitted <b x-text="fmtChange(c.field, c.to)"></b></li>
+          </template></ul>
+        </div>
+      </template>
+
+      <div class="split">
+        <!-- ---------------- form ---------------- -->
+        <section class="card form-card">
+          <fieldset :disabled="!po.permissions.can_edit || saving">
+            <div class="grid4">
+              <label>PO number <input x-model="form.po_number" @input="changed()" :class="cls('po_number')" :title="tip('po_number')"></label>
+              <label>PO date <input x-model="form.po_date" @input="changed()" placeholder="DD-MM-YYYY" :class="cls('po_date')" :title="tip('po_date')"></label>
+              <label class="span2">Vendor <input x-model="form.vendor_name" @input="changed()" :class="cls('vendor_name')" :title="tip('vendor_name')"></label>
+            </div>
+
+            <h3>Line items</h3>
+            <div class="lines-wrap">
+            <table class="lines">
+              <thead><tr><th>#</th><th>SKU</th><th>Description</th><th class="num">Qty</th><th class="num">Unit price (₹)</th><th class="num">Line total (₹)</th><th></th></tr></thead>
+              <tbody>
+                <template x-for="(li, n) in form.line_items" :key="li._k">
+                  <tr>
+                    <td class="muted" x-text="n + 1"></td>
+                    <td><input x-model="li.sku" @input="changed()" :class="cls('line_items.'+n+'.sku')" :title="tip('line_items.'+n+'.sku')" class="sku"></td>
+                    <td><input x-model="li.description" @input="changed()" :class="cls('line_items.'+n+'.description')" :title="tip('line_items.'+n+'.description')"></td>
+                    <td><input x-model="li.quantity" @input="changed()" :class="cls('line_items.'+n+'.quantity')" :title="tip('line_items.'+n+'.quantity')" class="num" inputmode="decimal"></td>
+                    <td><input x-model="li.unit_price" @input="changed()" :class="cls('line_items.'+n+'.unit_price')" :title="tip('line_items.'+n+'.unit_price')" class="num" inputmode="decimal"></td>
+                    <td><input x-model="li.line_total" @input="changed()" :class="cls('line_items.'+n+'.line_total')" :title="tip('line_items.'+n+'.line_total')" class="num" inputmode="decimal"></td>
+                    <td><button type="button" class="icon" title="Remove line" x-show="po.permissions.can_edit" @click="form.line_items.splice(n, 1); changed()">✕</button></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+            </div>
+            <button type="button" class="btn ghost small" x-show="po.permissions.can_edit" @click="addLine()">+ Add line</button>
+
+            <div class="totals">
+              <div class="calc">
+                <template x-if="checks?.line_items_checked">
+                  <span>Lines add up to <b x-text="inr(checks.calculated_total)"></b>
+                    <span x-show="checks.totals_match === true" class="ok-text">✓ matches PO total</span>
+                    <span x-show="checks.totals_match === false" class="err-text">✗ doesn't match PO total</span></span>
+                </template>
+                <template x-if="checks && !checks.line_items_checked"><span class="warn-text">Line items not checked</span></template>
+              </div>
+              <label class="total">PO total (₹) <input x-model="form.document_total" @input="changed()" :class="cls('document_total')" :title="tip('document_total')" class="num" inputmode="decimal"></label>
+            </div>
+          </fieldset>
+
+          <!-- issues -->
+          <div class="issues" x-show="issues.length">
+            <template x-for="i in issues" :key="i.field + i.code">
+              <p :class="i.severity === 'error' ? 'err-text' : 'warn-text'"><span x-text="i.severity === 'error' ? '✗' : '!'"></span> <span x-text="i.message"></span></p>
+            </template>
+          </div>
+          <p class="ok-text" x-show="checks && !issues.length">✓ All checks pass.</p>
+          <p class="muted small" x-show="lowConf.length && po.permissions.can_edit"><span class="lowconf-key"></span> Read by OCR with low confidence - compare these against the PDF.</p>
+
+          <!-- actions -->
+          <div class="actions" x-show="po.permissions.can_edit">
+            <button class="btn" @click="save()" :disabled="saving || !dirty" x-text="dirty ? 'Save draft' : 'Saved'"></button>
+            <button class="btn primary" @click="submit()" :disabled="saving || blocking" x-text="po.status === 'REJECTED' ? 'Resubmit for approval' : 'Submit for approval'"></button>
+            <span class="muted small" x-show="blocking">Fix the problems marked ✗ to submit.</span>
+          </div>
+          <div class="actions" x-show="po.permissions.can_decide">
+            <button class="btn approve" @click="approve()" :disabled="saving">Approve</button>
+            <button class="btn danger" @click="reject.open = !reject.open" :disabled="saving">Reject…</button>
+          </div>
+          <div class="reject-box" x-show="reject.open && po.permissions.can_decide">
+            <label>Reason for rejection (the creator will see this)
+              <textarea x-model="reject.reason" rows="3" placeholder="e.g. Unit price for HY-203 should be ₹170 as per the rate contract"></textarea></label>
+            <button class="btn danger" :disabled="!reject.reason.trim() || saving" @click="doReject()">Reject PO</button>
+          </div>
+          <p class="muted small" x-show="po.permissions.decide_blocked_reason && po.status === 'SUBMITTED'" x-text="po.permissions.decide_blocked_reason"></p>
+          <p class="muted small" x-show="!po.permissions.can_edit && po.is_mine && po.status === 'SUBMITTED'">Submitted and locked while Finance reviews it.</p>
+        </section>
+
+        <!-- ---------------- PDF ---------------- -->
+        <section class="card pdf-card">
+          <template x-if="po.document">
+            <div class="pdf-wrap">
+              <div class="pdf-head"><span class="small" x-text="po.document.filename + ' · ' + po.document.page_count + ' page(s)'"></span>
+                <a class="small" :href="po.document.url" target="_blank" rel="noopener">Open in new tab ↗</a></div>
+              <iframe :src="po.document.url" title="Original PO PDF"></iframe>
+            </div>
+          </template>
+          <template x-if="!po.document"><p class="muted empty">No PDF attached - this PO was entered by hand.</p></template>
+        </section>
+      </div>
+
+      <!-- history -->
+      <section class="card history">
+        <h3>History</h3>
+        <ol>
+          <template x-for="h in po.history" :key="h.id">
+            <li>
+              <span class="dot" :class="h.action"></span>
+              <div><b x-text="actionLabel(h)"></b> by <span x-text="h.actor.full_name"></span>
+                <span class="muted small" x-text="'· ' + when(h.at)"></span>
+                <p x-show="h.remark" class="remark" x-text="'“' + h.remark + '”'"></p>
+                <template x-if="h.details?.changes?.length">
+                  <details><summary class="small" x-text="h.details.changes.length + ' change(s)'"></summary>
+                    <ul class="changes small"><template x-for="c in h.details.changes"><li><span x-text="c.label"></span>: <span x-text="fmtChange(c.field, c.from)"></span> → <span x-text="fmtChange(c.field, c.to)"></span></li></template></ul>
+                  </details>
+                </template>
+              </div>
+            </li>
+          </template>
+        </ol>
+      </section>
+    </div>
+    </template>
+  </main>
+</div>
+
+<div class="center" x-show="view === 'loading'"><span class="spinner"></span></div>
+<div class="toasts"><template x-for="t in toasts" :key="t.id"><div class="toast" :class="t.kind" x-text="t.text"></div></template></div>
+</body>
+</html>
