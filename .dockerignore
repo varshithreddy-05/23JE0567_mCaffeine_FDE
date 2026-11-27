@@ -1,0 +1,13 @@
+.venv
+.git
+.env
+.env.*
+*.db
+.local-storage
+__pycache__
+.pytest_cache
+tests
+samples
+scripts
+docs
+ai-session

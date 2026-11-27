@@ -1,0 +1,20 @@
+# Free tiers sleep: Render after 15 min idle, Supabase projects after ~7 days idle.
+# A daily deep health check (database + storage) keeps both awake during the review window.
+# Set the repo variable APP_URL (Settings > Secrets and variables > Actions > Variables).
+name: keep-alive
+on:
+  schedule:
+    - cron: "17 3 * * *"   # daily, 08:47 IST
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: ${{ vars.APP_URL != '' }}
+    steps:
+      - run: |
+          for i in 1 2 3; do
+            curl -fsS --max-time 90 "${{ vars.APP_URL }}/health?deep=1" && exit 0
+            sleep 30   # first hit may be a Render cold start
+          done
+          exit 1

@@ -1,0 +1,33 @@
+# Render Blueprint: New + > Blueprint > pick this repo. Secrets (sync: false) are typed
+# into the Render dashboard, never committed.
+services:
+  - type: web
+    name: po-desk
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL          # Neon (or Supabase pooler) connection string
+        sync: false
+      - key: STORAGE_BACKEND
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY  # server-side only; never sent to the browser
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: po-documents
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: OCR_ENABLED
+        value: "true"
+      - key: AUTO_SEED_USERS
+        value: "true"
+      - key: SEED_PASSWORD
+        sync: false
