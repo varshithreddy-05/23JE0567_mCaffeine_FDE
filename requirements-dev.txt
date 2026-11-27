@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==9.2.0
+# only for scripts/make_test_pdfs.py (generates committed fixtures); not shipped
+pymupdf==2.2
