@@ -20,7 +20,7 @@ Supabase pauses a project after about 7 days with no activity. The `keep-alive` 
 
 ## 3. App: Render
 
-1. Push this repo to GitHub, as a public repo named `<AdmissionNumber>_mCaffeine_FDE`.
+1. Push this repo to GitHub, as a public repo named `23JE0567_mCaffeine_FDE`.
 2. In Render: **New + → Blueprint →** select the repo. `render.yaml` defines a free Docker web service with `/health` as its health check.
 3. When prompted, enter the secrets:
    - `DATABASE_URL` = the Neon string

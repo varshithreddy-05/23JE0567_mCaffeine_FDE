@@ -1,6 +1,6 @@
 # PO Desk — PEP Brands FDE Technical Assignment
 
-**Admission number:** `<ADMISSION_NUMBER>` · **Name:** `<FULL NAME>`
+**Admission number:** 23JE0567 · **Name:** Mavillapally Sai Varshith Reddy
 
 **Live:** `<LIVE_URL>` · health: `<LIVE_URL>/health` · API docs: `<LIVE_URL>/api/docs`
 
