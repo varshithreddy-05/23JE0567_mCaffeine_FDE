@@ -148,3 +148,31 @@ def test_production_refuses_unsafe_config():
                   supabase_url="https://x.supabase.co", supabase_service_key="k", cookie_secure=True)
     ok.assert_safe_for_production()
     assert ok.database_url.startswith("postgresql+psycopg://")
+
+
+def test_pasted_secrets_are_cleaned_and_bad_keys_refused():
+    from app.config import Settings
+    s = Settings(supabase_url=' "https://x.supabase.co" \n', supabase_service_key="​sb_secret_abc\n")
+    assert s.supabase_url == "https://x.supabase.co" and s.supabase_service_key == "sb_secret_abc"
+    bad = Settings(env="production", database_url="postgresql://u:p@h/db", storage_backend="supabase",
+                   supabase_url="https://x.supabase.co", supabase_service_key="sb_secret_a”b")
+    with pytest.raises(RuntimeError, match="non-ASCII"):
+        bad.assert_safe_for_production()
+
+
+def test_storage_failures_never_escape_as_500():
+    """Found in production: a mis-pasted key raised UnicodeEncodeError inside httpx."""
+    from app.storage import StorageError, SupabaseStorage
+    s = SupabaseStorage("https://x.supabase.co", "sb_secret_a”b", "po-documents")
+    assert s.check() is False and s.last_error == "UnicodeEncodeError"
+    with pytest.raises(StorageError):
+        s.put("k.pdf", b"%PDF-", "application/pdf")
+
+
+def test_deep_health_reports_storage_problem_as_503(client, monkeypatch):
+    from app import storage
+    from app.storage import SupabaseStorage
+    monkeypatch.setattr(storage, "_storage", SupabaseStorage("https://x.supabase.co", "sb_secret_a”b", "b"))
+    r = client.get("/health?deep=1")
+    assert r.status_code == 503 and r.json()["storage"] == "unreachable"
+    assert r.json()["storage_error"] == "UnicodeEncodeError" and "sb_secret" not in r.text

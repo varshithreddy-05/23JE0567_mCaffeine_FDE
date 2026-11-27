@@ -39,6 +39,7 @@ class Storage(Protocol):
 
 class LocalStorage:
     def __init__(self, root: str):
+        self.last_error: str | None = None
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
@@ -63,51 +64,62 @@ class LocalStorage:
         return self._path(key).read_bytes()
 
     def check(self) -> bool:
-        return self.root.is_dir()
+        ok = self.root.is_dir()
+        self.last_error = None if ok else "storage folder missing"
+        return ok
 
 
 class SupabaseStorage:
     def __init__(self, url: str, service_key: str, bucket: str):
         self.base = url.rstrip("/") + "/storage/v1"
         self.bucket = bucket
-        self.client = httpx.Client(
-            timeout=httpx.Timeout(20.0, connect=5.0),
-            headers={"apikey": service_key, "Authorization": f"Bearer {service_key}"},
-        )
+        self.last_error: str | None = None  # safe to show on /health: a status code or error type, never the key
+        # Auth headers are added per request (in _call), not here: httpx encodes client-level
+        # headers at construction, so a bad key used to crash get_storage() before any request.
+        self._auth = {"apikey": service_key, "Authorization": f"Bearer {service_key}"}
+        self.client = httpx.Client(timeout=httpx.Timeout(20.0, connect=5.0))
 
-    def _raise(self, r: httpx.Response, action: str) -> None:
+    def _call(self, action: str, method: str, url: str, **kw) -> httpx.Response:
+        """Every storage request goes through here, so *any* failure - network, HTTP status,
+        or a bad header value from a mis-pasted key (UnicodeEncodeError, found in production) -
+        becomes a StorageError the API turns into a friendly 503, never a 500."""
+        kw["headers"] = {**self._auth, **kw.get("headers", {})}
+        try:
+            r = self.client.request(method, url, **kw)
+        except Exception as e:
+            self.last_error = type(e).__name__
+            log.error("storage_%s_failed error=%s", action, type(e).__name__)
+            raise StorageError(f"storage {action} failed ({type(e).__name__})") from e
         if r.status_code >= 300:
+            self.last_error = f"HTTP {r.status_code}"
             # Log the provider's message for us; the user only ever sees a friendly error.
             log.error("storage_%s_failed status=%s body=%s", action, r.status_code, r.text[:300])
             raise StorageError(f"storage {action} failed ({r.status_code})")
+        self.last_error = None
+        return r
 
     def put(self, key: str, data: bytes, content_type: str) -> None:
-        r = self.client.post(f"{self.base}/object/{self.bucket}/{key}", content=data,
-                             headers={"Content-Type": content_type, "x-upsert": "false",
-                                      "Cache-Control": "private, max-age=0"})
-        self._raise(r, "put")
+        self._call("put", "POST", f"{self.base}/object/{self.bucket}/{key}", content=data,
+                   headers={"Content-Type": content_type, "x-upsert": "false", "Cache-Control": "private, max-age=0"})
 
     def delete(self, key: str) -> None:
-        r = self.client.request("DELETE", f"{self.base}/object/{self.bucket}", json={"prefixes": [key]})
-        self._raise(r, "delete")
+        self._call("delete", "DELETE", f"{self.base}/object/{self.bucket}", json={"prefixes": [key]})
 
     def signed_url(self, key: str, ttl_seconds: int) -> str | None:
-        r = self.client.post(f"{self.base}/object/sign/{self.bucket}/{key}", json={"expiresIn": ttl_seconds})
-        self._raise(r, "sign")
+        r = self._call("sign", "POST", f"{self.base}/object/sign/{self.bucket}/{key}", json={"expiresIn": ttl_seconds})
         path = r.json().get("signedURL") or r.json().get("signedUrl")
         if not path:
             raise StorageError("storage sign returned no URL")
         return path if path.startswith("http") else self.base + path
 
     def get(self, key: str) -> bytes:
-        r = self.client.get(f"{self.base}/object/authenticated/{self.bucket}/{key}")
-        self._raise(r, "get")
-        return r.content
+        return self._call("get", "GET", f"{self.base}/object/authenticated/{self.bucket}/{key}").content
 
     def check(self) -> bool:
         try:
-            return self.client.get(f"{self.base}/bucket/{self.bucket}", timeout=3.0).status_code == 200
-        except httpx.HTTPError:
+            self._call("check", "GET", f"{self.base}/bucket/{self.bucket}", timeout=3.0)
+            return True
+        except StorageError:
             return False
 
 

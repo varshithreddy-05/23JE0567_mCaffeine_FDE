@@ -51,9 +51,17 @@ def health(deep: bool = False):
                     hint="The app is running but can't reach the database. Check DATABASE_URL and the DB provider's status.")
         return JSONResponse(body, status_code=503)
     if deep:
-        ok = get_storage(s).check()
+        try:
+            storage = get_storage(s)
+            ok, reason = storage.check(), getattr(storage, "last_error", None)
+        except Exception as e:  # even building the client must not turn /health into a 500
+            log.exception("health_storage_check_crashed")
+            ok, reason = False, type(e).__name__
         body["storage"] = "ok" if ok else "unreachable"
         if not ok:
+            body["storage_error"] = reason
+            body["hint"] = "Uploads and PDF previews will fail; approvals still work. Check SUPABASE_URL, " \
+                           "SUPABASE_SERVICE_KEY and that the bucket exists."
             body["status"] = "degraded"
             return JSONResponse(body, status_code=503)
     return body

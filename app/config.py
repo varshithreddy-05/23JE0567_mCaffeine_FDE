@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     auto_seed_users: bool = False
     seed_password: str = ""  # one password for the four review accounts
 
+    @field_validator("database_url", "supabase_url", "supabase_service_key", "seed_password", mode="before")
+    @classmethod
+    def _strip_paste_debris(cls, v):
+        # Values pasted into a host dashboard often carry a trailing newline, quotes, or an
+        # invisible zero-width space at the ends. Strip only the ends; never alter the middle.
+        if isinstance(v, str):
+            v = v.strip().strip("\u200b\u200c\u200d\ufeff").strip().strip("\"'\u201c\u201d\u2018\u2019").strip()
+        return v
+
     @field_validator("database_url")
     @classmethod
     def _normalise_db_url(cls, v: str) -> str:
@@ -80,6 +89,11 @@ class Settings(BaseSettings):
             problems.append("STORAGE_BACKEND must be 'supabase' in production (not the server disk)")
         if self.storage_backend == "supabase" and not (self.supabase_url and self.supabase_service_key):
             problems.append("SUPABASE_URL and SUPABASE_SERVICE_KEY are required")
+        if self.supabase_url and not self.supabase_url.startswith("https://"):
+            problems.append("SUPABASE_URL must start with https://")
+        if self.supabase_service_key and not self.supabase_service_key.isascii():
+            problems.append("SUPABASE_SERVICE_KEY contains a non-ASCII character (often an invisible one "
+                            "from copy-paste) - paste the key again")
         if not self.cookie_secure:
             problems.append("COOKIE_SECURE must be true in production")
         if problems:
