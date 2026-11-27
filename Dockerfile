@@ -22,8 +22,9 @@ COPY app ./app
 RUN useradd --create-home --uid 10001 appuser
 USER appuser
 
-ARG APP_VERSION=dev
-ENV APP_VERSION=${APP_VERSION} PORT=8000
+# No APP_VERSION here: a baked-in default ("dev") would hide the RENDER_GIT_COMMIT that
+# config.py reads, and /health could no longer say which commit is live.
+ENV PORT=8000
 EXPOSE 8000
 
 # --proxy-headers: trust X-Forwarded-For from the host's proxy so logs and the login
