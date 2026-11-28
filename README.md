@@ -31,7 +31,7 @@
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 brew install tesseract          # optional: OCR (apt-get install tesseract-ocr on Linux)
 cp .env.example .env            # fill in: ENV=development, DATABASE_URL=sqlite:///./local-dev.db,
-                                # STORAGE_BACKEND=local, COOKIE_SECURE=false, AUTO_SEED_USERS=true, SEED_PASSWORD=...
+                                # STORAGE_BACKEND=local, AUTO_SEED_USERS=true, SEED_PASSWORD=...
 .venv/bin/uvicorn app.main:app --reload      # http://localhost:8000
 .venv/bin/pytest                             # add TEST_DATABASE_URL=postgresql+psycopg://... for Postgres
 .venv/bin/python -m app.cli extract samples/sample_4_garbled.pdf   # prints what the PDF reader sees
@@ -43,7 +43,7 @@ To deploy (Neon + Supabase + Render, all free, no card), follow [docs/DEPLOY.md]
 
 ```mermaid
 flowchart LR
-  B[Browser<br/>Alpine.js SPA] -- HTTPS, session cookie --> R[Render<br/>FastAPI in Docker<br/>+ Tesseract]
+  B[Browser<br/>Alpine.js SPA] -- HTTPS, Bearer token (one per tab) --> R[Render<br/>FastAPI in Docker<br/>+ Tesseract]
   R -- SQL --> N[(Neon Postgres<br/>UNIQUE / CHECK / trigger)]
   R -- REST, service key --> S[(Supabase Storage<br/>private bucket)]
   B -. 60-second signed URL .-> S
@@ -51,7 +51,7 @@ flowchart LR
 
 **What happens when a creator uploads a PDF:**
 
-1. **Browser.** The page checks the type and the 5 MB limit, then sends `POST /api/pos/upload` (multipart) with the session cookie and an `X-Requested-With` header (CSRF guard).
+1. **Browser.** The page checks the type and the 5 MB limit, then sends `POST /api/pos/upload` (multipart) with this tab's session token in `Authorization: Bearer`.
 2. **Middleware.** `BodySizeLimit` refuses an oversized `Content-Length` with 413 before the body is read. `RequestContextMiddleware` gives the request an ID used in every log line and every error.
 3. **Authentication** (`security.current_user`). It hashes the token and looks the session up in the database, so it returns 401 if the session has expired or been revoked. Roles are re-read from `users`, so a role change applies immediately.
 4. **Service** (`services.create_from_upload`):
@@ -129,7 +129,8 @@ All rules are in **[app/authz.py](app/authz.py)**, and every route reaches them 
   - a warning when the vendor, date and total match an existing PO under a different number
   The duplicate message never reveals whose PO it is. Only the *owner* is offered "attach this signed copy to your existing PO" — usually what a re-sent copy really is.
 - **Money** is `Decimal` and `NUMERIC(18,2)` (unit price 4 dp, for labels priced at ₹0.375). It travels in JSON as strings, so no float ever touches a rupee. Dates are stored ISO and shown DD-MM-YYYY.
-- **Server-side sessions** (only a SHA-256 of the token is stored), bcrypt cost 12 (argon2's default 64 MB per hash is risky on a 512 MB box), login throttle, CSRF header check.
+- **Server-side sessions** (only a SHA-256 of the token is stored), bcrypt cost 12 (argon2's default 64 MB per hash is risky on a 512 MB box), login throttle.
+- **One login per browser tab, no cookie** (changed after review). With a session cookie, every tab shares one login: signing in as approver1 in a second tab silently turned the creator1 tab into approver1, still showing creator1's name. Its POs "vanished" and actions went out under the wrong person. Now the token lives in the tab's `sessionStorage` and is sent as `Authorization: Bearer`. Two people can work side by side, logout ends only that tab, and CSRF is impossible because the browser never attaches the token itself. The trade-off is that JavaScript can read the token, so the page has a strict CSP (no inline scripts, only our files and the pinned Alpine build), renders values only with `x-text`, and sessions expire after 12 hours. The PDF iframe can't send a header, so it asks for a 60-second signed link. A tab also re-fetches when you return to it, so an approval made elsewhere shows up straight away.
 - **Checks have one source of truth.** The browser asks `POST /api/validate` as you type. Submit re-checks what is *in the database*, not what the browser sent.
 
 **Libraries:** FastAPI, SQLAlchemy 2, psycopg 3, Pydantic, pdfplumber (MIT — chosen over PyMuPDF, which is AGPL), pytesseract + Tesseract 5, bcrypt, httpx, Alpine.js (from a CDN), pytest. No starter template.

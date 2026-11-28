@@ -36,11 +36,11 @@ Supabase pauses a project after about 7 days with no activity. The `keep-alive` 
 3. Upload sample 3. You should get "already exists".
 4. Upload sample 4. It should be read by OCR, with MC-042 highlighted.
 5. Submit sample 1.
-6. Log in as `approver1` and approve it.
+6. Log in as `approver1` and approve it. Use a second tab if you like: each tab has its own login.
 7. Log in as `lead1`, create and submit a PO, and confirm that lead1 can't approve it.
 
 ## Secrets hygiene
 
 - `.env` is git-ignored, and `.env.example` holds variable names only.
-- The production app refuses to start with SQLite, local disk storage or insecure cookies (`config.assert_safe_for_production`).
+- The production app refuses to start with SQLite or local disk storage (`config.assert_safe_for_production`).
 - To rotate a key: change it on Render. A deploy restarts the service; nothing is cached in the code.
