@@ -24,6 +24,26 @@ def test_sample1_upload_prefills_draft_and_stores_pdf(client, users):
     assert client.get(po["document"]["url"], headers=users["creator2"]).status_code == 404
 
 
+def test_pdf_links_are_authorized_short_lived_and_tamper_proof(client, users):
+    """The page's iframe can't send the Bearer header, so it asks for a signed link."""
+    po = upload(client, users["creator1"], "sample_1_digital.pdf").json()
+    link = f"/api/pos/{po['id']}/document/link"
+    assert client.get(link).status_code == 401
+    assert client.get(link, headers=users["creator2"]).status_code == 404  # same rule as the PO itself
+    r = client.get(link, headers=users["creator1"])
+    assert r.status_code == 200 and r.json()["expires_in"] == 60 and r.headers["cache-control"] == "no-store"
+    url = r.json()["url"]
+    pdf = client.get(url)  # no login needed: the signature is the permission
+    assert pdf.status_code == 200 and pdf.content == sample("sample_1_digital.pdf")
+    assert client.get(url[:-1] + ("0" if url[-1] != "0" else "1")).status_code == 404  # tampered signature
+    from app.config import get_settings
+    from app.storage import get_storage
+    storage = get_storage(get_settings())
+    key = url.split("/api/files/")[1].split("?")[0]
+    assert client.get(storage.signed_url(key, -1)).status_code == 404  # expired
+    assert client.get(f"/api/files/{key}?exp=9999999999&sig=x").status_code == 404  # forged
+
+
 def test_sample2_mismatch_blocks_submit_and_highlights_total(client, users):
     c1 = users["creator1"]
     po = upload(client, c1, "sample_2_mismatch.pdf").json()
@@ -139,20 +159,20 @@ def test_unexpected_errors_are_friendly_with_reference(client, users, monkeypatc
 
 def test_production_refuses_unsafe_config():
     from app.config import Settings
-    bad = Settings(env="production", database_url="sqlite:///x.db", storage_backend="local", cookie_secure=False)
+    bad = Settings(env="production", database_url="sqlite:///x.db", storage_backend="local")
     with pytest.raises(RuntimeError) as e:
         bad.assert_safe_for_production()
     msg = str(e.value)
-    assert "DATABASE_URL" in msg and "STORAGE_BACKEND" in msg and "COOKIE_SECURE" in msg
+    assert "DATABASE_URL" in msg and "STORAGE_BACKEND" in msg
     ok = Settings(env="production", database_url="postgresql://u:p@h/db", storage_backend="supabase",
-                  supabase_url="https://x.supabase.co", supabase_service_key="k", cookie_secure=True)
+                  supabase_url="https://x.supabase.co", supabase_service_key="k")
     ok.assert_safe_for_production()
     assert ok.database_url.startswith("postgresql+psycopg://")
 
 
 def test_pasted_secrets_are_cleaned_and_bad_keys_refused():
     from app.config import Settings
-    s = Settings(supabase_url=' "https://x.supabase.co" \n', supabase_service_key="​sb_secret_abc\n")
+    s = Settings(supabase_url=' "https://x.supabase.co" \n', supabase_service_key="\u200bsb_secret_abc\n")
     assert s.supabase_url == "https://x.supabase.co" and s.supabase_service_key == "sb_secret_abc"
     bad = Settings(env="production", database_url="postgresql://u:p@h/db", storage_backend="supabase",
                    supabase_url="https://x.supabase.co", supabase_service_key="sb_secret_a”b")

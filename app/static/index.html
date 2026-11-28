@@ -18,7 +18,8 @@
     <label>Password <input type="password" x-model="login.password" autocomplete="current-password" required></label>
     <p class="err-text" x-show="login.error" x-text="login.error"></p>
     <button class="btn primary wide" :disabled="login.busy" x-text="login.busy ? 'Signing in…' : 'Sign in'"></button>
-    <p class="muted small">Review accounts: <code>creator1</code> <code>creator2</code> <code>approver1</code> <code>lead1</code> (passwords in the README).</p>
+    <p class="muted small">Review accounts: <code>creator1</code> <code>creator2</code> <code>approver1</code> <code>lead1</code> (passwords in the README).
+      Each browser tab has its own login, so you can open one tab per person.</p>
   </form>
 </main>
 
@@ -219,8 +220,9 @@
           <template x-if="po.document">
             <div class="pdf-wrap">
               <div class="pdf-head"><span class="small" x-text="po.document.filename + ' · ' + po.document.page_count + ' page(s)'"></span>
-                <a class="small" :href="po.document.url" target="_blank" rel="noopener">Open in new tab ↗</a></div>
-              <iframe :src="po.document.url" title="Original PO PDF"></iframe>
+                <a class="small" href="#" @click.prevent="openPdfTab()">Open in new tab ↗</a></div>
+              <template x-if="pdf.url"><iframe :src="pdf.url" title="Original PO PDF"></iframe></template>
+              <p class="muted empty" x-show="!pdf.url">Loading the PDF…</p>
             </div>
           </template>
           <template x-if="!po.document"><p class="muted empty">No PDF attached - this PO was entered by hand.</p></template>

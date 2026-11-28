@@ -32,7 +32,7 @@ def client(tmp_path, monkeypatch):
     env = {
         "ENV": "test", "DATABASE_URL": pg_url or f"sqlite:///{tmp_path}/test.db",
         "STORAGE_BACKEND": "local", "LOCAL_STORAGE_DIR": str(tmp_path / "storage"),
-        "COOKIE_SECURE": "false", "AUTO_SEED_USERS": "true", "SEED_PASSWORD": PASSWORD,
+        "AUTO_SEED_USERS": "true", "SEED_PASSWORD": PASSWORD,
         "BCRYPT_ROUNDS": "4", "OCR_ENABLED": os.environ.get("TEST_OCR", "false"),
     }
     for k, v in env.items():

@@ -45,11 +45,37 @@ def test_login_throttle(client):
     assert r.status_code == 429 and "Retry-After" in r.headers
 
 
-def test_cookie_writes_need_csrf_header(client):
-    client.post("/api/auth/login", json={"username": "creator1", "password": PASSWORD})  # sets cookie
-    body = {"po_number": "PO-CSRF-1", "vendor_name": "X", "line_items": []}
-    assert client.post("/api/pos", json=body).status_code == 403
-    assert client.post("/api/pos", json=body, headers={"X-Requested-With": "fetch"}).status_code == 201
+def test_two_people_in_two_tabs_stay_two_people(client):
+    """Found in review: with a shared session cookie, logging in as approver1 in a second tab
+    silently turned the creator1 tab into approver1. Each login is now its own token."""
+    tab_a = login(client, "creator1")
+    mine = make_po(client, tab_a, number="PO-TAB-A")
+    tab_b = login(client, "approver1")  # a later login elsewhere must not affect tab A
+    assert client.get("/api/auth/me", headers=tab_a).json()["user"]["username"] == "creator1"
+    assert client.get("/api/auth/me", headers=tab_b).json()["user"]["username"] == "approver1"
+    assert [p["id"] for p in client.get("/api/pos?view=mine", headers=tab_a).json()["items"]] == [mine["id"]]
+    assert client.get(f"/api/pos/{mine['id']}", headers=tab_b).status_code == 404  # a draft: not the approver's
+    client.post("/api/auth/logout", headers=tab_b)  # logging out one tab ends only that tab
+    assert client.get("/api/auth/me", headers=tab_b).status_code == 401
+    assert client.get("/api/auth/me", headers=tab_a).status_code == 200
+
+
+def test_no_session_cookie_and_cookies_are_ignored(client):
+    """Bearer only: the browser never attaches the token by itself, so CSRF can't happen."""
+    r = client.post("/api/auth/login", json={"username": "creator1", "password": PASSWORD})
+    assert r.status_code == 200 and "set-cookie" not in r.headers
+    client.cookies.set("po_session", r.json()["token"])  # even a valid token is refused as a cookie
+    try:
+        assert client.get("/api/auth/me").status_code == 401
+    finally:
+        client.cookies.clear()
+
+
+def test_page_has_a_strict_csp(client):
+    csp = client.get("/").headers["content-security-policy"]
+    assert "default-src 'self'" in csp and "object-src 'none'" in csp
+    script_src = next(d for d in csp.split("; ") if d.startswith("script-src"))
+    assert "'unsafe-inline'" not in script_src and "https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/" in script_src
 
 
 # --- Rule 2: only approvers approve/reject (403) -------------------------

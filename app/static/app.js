@@ -1,12 +1,26 @@
 // PO Desk front end. A thin client: every rule and every check runs on the server.
 // The UI only decides what to *show*; the API decides what is *allowed*.
 
+// One login per TAB. The token lives in sessionStorage (this tab only; survives reloads, gone
+// when the tab closes) and goes out as a Bearer header. No cookie: a cookie is shared by every
+// tab, so a second login in another tab used to take this tab over while it still showed the
+// first person's name. Now creator1 and approver1 can work side by side in one browser.
+const TOKEN_KEY = 'po_desk_token';
+let memToken = null;  // fallback when sessionStorage is blocked
+function getToken() { try { return sessionStorage.getItem(TOKEN_KEY) || memToken; } catch (_) { return memToken; } }
+function setToken(t) {
+  memToken = t || null;
+  try { if (t) sessionStorage.setItem(TOKEN_KEY, t); else sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
+}
+
 async function api(method, path, body) {
-  const headers = { 'X-Requested-With': 'fetch' };  // CSRF guard for cookie auth (see security.py)
+  const headers = {};
+  const token = getToken();
+  if (token) headers.Authorization = 'Bearer ' + token;
   let payload;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-  const r = await fetch(path, { method, headers, body: payload, credentials: 'same-origin' });
+  const r = await fetch(path, { method, headers, body: payload, credentials: 'omit' });
   let data = null;
   try { data = await r.json(); } catch (_) { /* empty body */ }
   if (!r.ok) {
@@ -32,12 +46,21 @@ function poDesk() {
     po: null, form: null, checks: null, issues: [], lowConf: [], dirty: false, saving: false,
     upload: { busy: false, error: '', dup: null, file: null, name: '', drag: false },
     reject: { open: false, reason: '' },
+    pdf: { url: '', docId: null },
     toasts: [], _vt: null,
 
     async init() {
       window.addEventListener('hashchange', () => this.route());
       window.addEventListener('beforeunload', (e) => { if (this.dirty) { e.preventDefault(); e.returnValue = ''; } });
-      try { this.user = (await api('GET', '/api/auth/me')).user; } catch (_) { this.user = null; }
+      // Coming back to this tab or window: show what changed meanwhile (e.g. Finance approved it
+      // in another tab). 'focus' covers two windows side by side, where neither is ever hidden.
+      let last = 0;
+      const back = () => { if (Date.now() - last > 2000) { last = Date.now(); this.refreshView(); } };
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') back(); });
+      window.addEventListener('focus', back);
+      if (getToken()) {
+        try { this.user = (await api('GET', '/api/auth/me')).user; } catch (_) { setToken(null); this.user = null; }
+      }
       this.route();
     },
 
@@ -65,19 +88,21 @@ function poDesk() {
     async doLogin() {
       this.login.busy = true; this.login.error = '';
       try {
-        this.user = (await api('POST', '/api/auth/login', { username: this.login.username, password: this.login.password })).user;
+        const r = await api('POST', '/api/auth/login', { username: this.login.username, password: this.login.password });
+        setToken(r.token); this.user = r.user;
         this.login.password = '';
         if (!location.hash) location.hash = '#/pos'; else this.route();
       } catch (e) { this.login.error = e.message; }
       finally { this.login.busy = false; }
     },
     async doLogout() {
-      try { await api('POST', '/api/auth/logout'); } catch (_) {}
+      try { await api('POST', '/api/auth/logout'); } catch (_) {}  // ends this tab's session only
+      setToken(null);
       // Full reload: wipes every PO the last user had open from memory and the DOM (shared office PCs).
       this.dirty = false; location.replace('/');
     },
     handle(e) {
-      if (e.status === 401) { this.user = null; this.view = 'login'; this.login.error = e.message; return; }
+      if (e.status === 401) { setToken(null); this.user = null; this.view = 'login'; this.login.error = e.message; return; }
       this.toast(e.message, 'error');  // 500s already carry "share reference <request id>"
     },
 
@@ -125,11 +150,38 @@ function poDesk() {
 
     // ------------------------------------------------------------ PO page
     async openPo(id) {
+      this.pdf.docId = null;  // opening a PO always mints a fresh link (the last one may have expired)
       try { this.setPo(await api('GET', '/api/pos/' + id)); this.view = 'po'; window.scrollTo(0, 0); }
       catch (e) { this.handle(e); if (e.status === 404) this.go('#/pos'); }
     },
+    async refreshView() {
+      if (!this.user || this.saving) return;
+      if (this.view === 'list') { this.refreshStats(); await this.loadList(); return; }
+      // Never overwrite something the person is typing (unsaved edits, a half-written rejection).
+      if (this.view !== 'po' || !this.po || this.dirty || this.reject.open) return;
+      try {
+        const p = await api('GET', '/api/pos/' + this.po.id);
+        if (p.version !== this.po.version || p.history.length !== this.po.history.length) { this.setPo(p); this.refreshStats(); }
+      } catch (e) { if (e.status === 401) this.handle(e); }
+    },
+    async loadPdf() {
+      // An iframe can't send the Bearer header, so ask for a 60-second signed link (authorized server-side).
+      const id = this.po.id;
+      try { const r = await api('GET', `/api/pos/${id}/document/link`); if (this.po?.id === id) this.pdf.url = r.url; }
+      catch (e) { if (e.status === 401) this.handle(e); else this.pdf.url = ''; }
+    },
+    async openPdfTab() {
+      const w = window.open('', '_blank');  // opened now, inside the click, so pop-up blockers allow it
+      try {
+        const r = await api('GET', `/api/pos/${this.po.id}/document/link`);
+        if (w) { w.opener = null; w.location.href = r.url; }
+      } catch (e) { if (w) w.close(); this.handle(e); }
+    },
     setPo(po) {
+      const docId = po.document?.id || null;
+      const newPdf = po.id !== this.po?.id || docId !== this.pdf.docId;  // a refresh of the same PO keeps the loaded PDF
       this.po = po; this.dirty = false; this.reject = { open: false, reason: '' };
+      if (newPdf) { this.pdf = { url: '', docId }; if (docId) this.loadPdf(); }
       // Read-only viewers (approvers, locked POs) see amounts formatted ₹1,24,500.00; the form is
       // never sent back in that state. Editors get raw values they can type over.
       const ro = !po.permissions.can_edit;

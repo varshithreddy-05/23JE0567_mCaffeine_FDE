@@ -9,7 +9,7 @@ import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
@@ -21,7 +21,7 @@ from ..models import PurchaseOrder, Status, User
 from ..schemas import POIn, POUpdate, RejectIn, VersionIn, to_draft
 from ..security import current_user
 from ..serializers import po_detail, po_summary
-from ..storage import StorageError, get_storage
+from ..storage import LocalStorage, StorageError, get_storage
 
 router = APIRouter(prefix="/api", tags=["purchase orders"])
 
@@ -106,23 +106,47 @@ def reject_po(po_id: uuid.UUID, body: RejectIn, user: User = Depends(current_use
     return po_detail(db, po, user)
 
 
-@router.get("/pos/{po_id}/document")
-def get_document(po_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db),
-                 settings: Settings = Depends(get_settings)):
+def _signed_document_url(db: Session, user: User, po_id: uuid.UUID, settings: Settings) -> str:
     po = authz.get_visible_po(db, user, po_id)  # same rule as the PO page: no PO access, no PDF
     doc = po.current_document
     if doc is None:
         raise AppError(404, "no_document", "This PO has no PDF attached.")
-    storage = get_storage(settings)
     try:
-        url = storage.signed_url(doc.storage_key, settings.signed_url_ttl_seconds)
-        if url:
-            return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
-        data = storage.get(doc.storage_key)
+        return get_storage(settings).signed_url(doc.storage_key, settings.signed_url_ttl_seconds)
     except StorageError as e:
         raise AppError(503, "storage_unavailable", "The PDF can't be opened right now. Please try again.") from e
-    return Response(data, media_type="application/pdf", headers={
-        "Content-Disposition": f'inline; filename="{doc.original_filename}"', "Cache-Control": "private, no-store"})
+
+
+@router.get("/pos/{po_id}/document/link")
+def document_link(po_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db),
+                  settings: Settings = Depends(get_settings)):
+    """What the web page uses: an iframe can't send the Bearer header, so the page asks for a
+    signed link (authorized here) and points the iframe at it. The link expires in 60 s."""
+    url = _signed_document_url(db, user, po_id, settings)
+    return JSONResponse({"url": url, "expires_in": settings.signed_url_ttl_seconds},
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.get("/pos/{po_id}/document")
+def get_document(po_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db),
+                 settings: Settings = Depends(get_settings)):
+    """For API clients: authorize, then redirect to the signed link (`curl -L` follows it)."""
+    url = _signed_document_url(db, user, po_id, settings)
+    return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/files/{key:path}", include_in_schema=False)
+def local_file(key: str, exp: int, sig: str, settings: Settings = Depends(get_settings)):
+    """Local-disk backend only: serves the signed links LocalStorage mints (Supabase serves its own)."""
+    storage = get_storage(settings)
+    if not isinstance(storage, LocalStorage):
+        raise AppError(404, "not_found", "Not found.")
+    try:
+        data = storage.read_signed(key, exp, sig)
+    except StorageError as e:
+        raise AppError(404, "link_expired", "This PDF link has expired. Open the PO again.") from e
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": "inline", "Cache-Control": "private, no-store"})
 
 
 @router.post("/pos/{po_id}/document", status_code=201)

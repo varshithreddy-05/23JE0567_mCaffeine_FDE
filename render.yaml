@@ -23,8 +23,6 @@ services:
         sync: false
       - key: SUPABASE_BUCKET
         value: po-documents
-      - key: COOKIE_SECURE
-        value: "true"
       - key: OCR_ENABLED
         value: "true"
       - key: AUTO_SEED_USERS

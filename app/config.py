@@ -28,7 +28,6 @@ class Settings(BaseSettings):
     # --- auth --------------------------------------------------------------
     session_ttl_hours: int = 12
     bcrypt_rounds: int = 12  # tests lower this; production keeps 12
-    cookie_secure: bool = True
 
     # --- storage -----------------------------------------------------------
     storage_backend: str = "local"  # local | supabase
@@ -94,8 +93,6 @@ class Settings(BaseSettings):
         if self.supabase_service_key and not self.supabase_service_key.isascii():
             problems.append("SUPABASE_SERVICE_KEY contains a non-ASCII character (often an invisible one "
                             "from copy-paste) - paste the key again")
-        if not self.cookie_secure:
-            problems.append("COOKIE_SECURE must be true in production")
         if problems:
             raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 

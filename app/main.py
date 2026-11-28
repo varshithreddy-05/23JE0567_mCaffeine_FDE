@@ -19,6 +19,7 @@ from .config import get_settings
 from .errors import AppError, app_error_handler, http_error_handler, unhandled_handler, validation_handler
 from .logging_conf import RequestContextMiddleware, configure_logging
 from .routes import auth, health, pos
+from .storage import link_origin
 
 log = logging.getLogger("app")
 STATIC = Path(__file__).parent / "static"
@@ -103,10 +104,21 @@ def create_app() -> FastAPI:
     # browser running last week's JavaScript against this week's API.
     asset_v = hashlib.sha256(b"".join((STATIC / f).read_bytes() for f in ("app.js", "styles.css"))).hexdigest()[:10]
     index_html = (STATIC / "index.html").read_text().replace("__ASSET_V__", asset_v)
+    # The page holds each tab's session token in sessionStorage, so it must not run anyone
+    # else's script: no inline scripts, only our files and the pinned Alpine build. Alpine
+    # evaluates its x-* attributes with Function(), hence 'unsafe-eval'; every value on the
+    # page is rendered with x-text (never as HTML), so nothing user-typed becomes markup.
+    csp = "; ".join([
+        "default-src 'self'",
+        "script-src 'self' https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/ 'unsafe-eval'",
+        "style-src 'self'", "img-src 'self' data:", "connect-src 'self'",
+        f"frame-src 'self' {link_origin(s)}".strip(),  # the signed PDF links
+        "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'",
+    ])
 
     @app.get("/", include_in_schema=False)
     def index():
-        return HTMLResponse(index_html, headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(index_html, headers={"Cache-Control": "no-cache", "Content-Security-Policy": csp})
 
     return app
 
