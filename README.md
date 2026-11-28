@@ -6,7 +6,7 @@
 
 | Login | Role | Password |
 |---|---|---|
-| `creator1` | Creator | `<SEED_PASSWORD>` |
+| `creator1` | Creator | `<SEED_PASSWORD>` | noddyreddy@123
 | `creator2` | Creator | same |
 | `approver1` | Approver | same |
 | `lead1` | Creator + Approver | same |
